@@ -1,5 +1,4 @@
 import mongoose from "mongoose";
-import { demoDailyResults } from "./dailyDemo.js";
 import { IST_OFFSET_MS, istTime, jobUrl } from "./dailyShared.js";
 
 // Today's field work in one circle (state), for BSNL's daily update.
@@ -30,9 +29,6 @@ export async function getDailyJobs(circle, now = new Date()) {
   const db = mongoose.connection.db;
   const circleName = circle.trim();
   const { date, start, end } = istDay(now);
-
-  // DEMO DATA: Kerala always gets demo entries in place of the real data (see dailyDemo.js)
-  if (circleName.toLowerCase() === "kerala") return demoDailyResults(circleName, date, now);
 
   const createdToday = { createdAt: { $gte: start, $lt: end } };
   const fields = { createdBy: 1, createdAt: 1 };

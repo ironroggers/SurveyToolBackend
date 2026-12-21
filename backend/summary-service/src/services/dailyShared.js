@@ -1,4 +1,4 @@
-// Helpers shared by the daily endpoint, its job pages and the demo data
+// Helpers shared by the daily endpoint and its job pages
 
 export const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 

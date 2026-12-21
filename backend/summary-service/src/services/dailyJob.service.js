@@ -1,5 +1,4 @@
 import mongoose from "mongoose";
-import { demoJobDetail, isDemoId } from "./dailyDemo.js";
 import { istTime, round, totalsOf } from "./dailyShared.js";
 
 // One job of GET /api/v1/summary/daily, for its job page (the entry's url), like the
@@ -124,8 +123,7 @@ async function stageRecordJob(db, record) {
 }
 
 // The job with this id (a daily entry's id), or null
-export async function getDailyJob(id, now = new Date()) {
-  if (isDemoId(id)) return demoJobDetail(id, now);
+export async function getDailyJob(id) {
   if (!mongoose.isValidObjectId(id) || !/^[0-9a-f]{24}$/i.test(id)) return null;
   const db = mongoose.connection.db;
   const _id = new mongoose.Types.ObjectId(id);
