@@ -4,11 +4,13 @@
 // Remove this file and its uses to go back to real Kerala data.
 //
 // About 150 entries over 8 districts and 25 blocks, in the UGMagnetics getJobs format.
-// A day always gives the same entries (seeded by the date); each shows once its time
-// (07:00–20:00 IST) has passed, so the list grows through the day. Demo ids start with
+// A day always gives the same entries (seeded by the date). Today, so there is always
+// something to see, they are spread from 00:00 IST to now: 20 just after midnight, growing
+// to all of them by the end of the day (their times move as the day goes on). A past day
+// shows every entry at its own time between 07:00 and 20:00 IST. Demo ids start with
 // de0000 and carry the date and the entry's number, so a job page can be rebuilt from its id.
 
-import { IST_OFFSET_MS, istTime, jobUrl, round, totalsOf } from "./dailyShared.js";
+import { IST_OFFSET_MS, jobUrl, round, totalsOf } from "./dailyShared.js";
 
 // Kerala blocks with an approximate centre, for placing the demo work
 const DISTRICTS = {
@@ -51,8 +53,10 @@ const STATUSES = [
 ];
 
 const ENTRIES = 150;
-const FIRST_MINUTE = 7 * 60; // 07:00 IST
+const FIRST_SHOWN = 20; // entries shown just after midnight
+const FIRST_MINUTE = 7 * 60; // 07:00 IST, an entry's own time on a past day
 const LAST_MINUTE = 20 * 60; // 20:00 IST
+const DAY_MINUTES = 24 * 60;
 const DEMO_ID = /^de0000(\d{8})([0-9a-f]{4})[0-9a-f]{6}$/;
 
 // Small seeded random number generator (mulberry32), so a day's data stays the same
@@ -75,13 +79,27 @@ const pick = (rand, list) => {
 const between = (rand, low, high) => low + rand() * (high - low);
 const pad = (n, width = 2) => String(n).padStart(width, "0");
 
-// Minutes since IST midnight → "YYYY-MM-DD HH:mm:ss"
-const clock = (date, minute, second = 0) => `${date} ${pad(Math.floor(minute / 60))}:${pad(Math.floor(minute % 60))}:${pad(Math.floor(second))}`;
+// Minutes since IST midnight (fractions allowed) → "YYYY-MM-DD HH:mm:ss"
+function clock(date, minute) {
+  const s = Math.floor(minute * 60);
+  return `${date} ${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
+}
 
-// Minutes since IST midnight of `now` on `date`: past the day → whole day, before it → -1
-function minutesInto(date, now) {
-  const start = Date.parse(`${date}T00:00:00Z`) - IST_OFFSET_MS;
-  return (now.getTime() - start) / 60000;
+// How `date`'s demo entries are timed when viewed at `now`:
+//  - today: the first `count` entries, their 07:00–20:00 slots squeezed into 00:00–now
+//  - a past day: every entry at its own slot
+//  - a future day: nothing
+function timing(date, now) {
+  const nowMinute = (now.getTime() - (Date.parse(`${date}T00:00:00Z`) - IST_OFFSET_MS)) / 60000;
+  if (nowMinute < 0) return { nowMinute, count: 0, at: (slot) => slot, scale: 1 };
+  if (nowMinute >= DAY_MINUTES) return { nowMinute, count: ENTRIES, at: (slot) => slot, scale: 1 };
+  const scale = nowMinute / (LAST_MINUTE - FIRST_MINUTE);
+  return {
+    nowMinute,
+    count: Math.max(FIRST_SHOWN, Math.round((ENTRIES * nowMinute) / DAY_MINUTES)),
+    at: (slot) => (slot - FIRST_MINUTE) * scale,
+    scale: Math.min(1, scale),
+  };
 }
 
 // Every demo entry of a day, whatever the time now
@@ -94,18 +112,26 @@ function dayEntries(date) {
   for (let index = 0; index < ENTRIES; index += 1) {
     const place = BLOCKS[Math.floor(rand() * BLOCKS.length)];
     const user = teams.get(place.block)[rand() < 0.7 ? 0 : 1];
-    const minute = FIRST_MINUTE + Math.floor(rand() * (LAST_MINUTE - FIRST_MINUTE));
-    const second = Math.floor(rand() * 60);
+    // The entry's own time on a past day, 07:00–20:00 IST, in minutes
+    const slot = FIRST_MINUTE + Math.floor(rand() * (LAST_MINUTE - FIRST_MINUTE)) + Math.floor(rand() * 60) / 60;
     const kind = pick(rand, KINDS);
     const id = `de0000${date.replace(/-/g, "")}${pad(index.toString(16), 4)}${hex(rand, 6)}`;
-    entries.push({ id, index, ...place, user, minute, second, kind });
+    entries.push({ id, index, ...place, user, slot, kind });
   }
   return entries;
 }
 
-// GET /daily?circle=Kerala: the day's entries whose time has passed, grouped like UGMagnetics
-export function demoDailyResults(circleName, date, nowMinute) {
-  const entries = dayEntries(date).filter((e) => e.minute <= nowMinute);
+// The entries of `date` shown at `now`, each with its time (`minute`)
+function shownEntries(date, now) {
+  const { count, at } = timing(date, now);
+  return dayEntries(date)
+    .filter((e) => e.index < count)
+    .map((e) => ({ ...e, minute: at(e.slot) }));
+}
+
+// GET /daily?circle=Kerala: the day's entries shown now, grouped like UGMagnetics
+export function demoDailyResults(circleName, date, now) {
+  const entries = shownEntries(date, now);
   const districts = new Map();
   for (const e of entries) {
     if (!districts.has(e.district)) districts.set(e.district, new Map());
@@ -120,7 +146,7 @@ export function demoDailyResults(circleName, date, nowMinute) {
       state: circleName,
       district: e.district,
       block: e.block,
-      lastDepthCapturedAt: clock(date, e.minute, e.second),
+      lastDepthCapturedAt: clock(date, e.minute),
     });
   }
   const circles = districts.size
@@ -159,9 +185,11 @@ export function demoJobDetail(id, now = new Date()) {
   const match = DEMO_ID.exec(String(id));
   if (!match) return null;
   const date = `${match[1].slice(0, 4)}-${match[1].slice(4, 6)}-${match[1].slice(6)}`;
-  const entry = dayEntries(date).find((e) => e.id === id);
-  const nowMinute = minutesInto(date, now);
-  if (!entry || entry.minute > nowMinute) return null;
+  // Timed as in the day's list at `now`
+  const { count, at: timeAt, scale, nowMinute } = timing(date, now);
+  const found = dayEntries(date).find((e) => e.id === id);
+  if (!found || found.index >= count) return null;
+  const entry = { ...found, minute: timeAt(found.slot) };
 
   // Its details come from their own seed, so the day's list stays as it is
   const rand = seeded(hashOf(id));
@@ -184,8 +212,8 @@ export function demoJobDetail(id, now = new Date()) {
     block: entry.block,
     section,
     userName: entry.user.name,
-    createdAt: clock(date, entry.minute, entry.second),
-    lastActivityAt: clock(date, entry.minute, entry.second),
+    createdAt: clock(date, entry.minute),
+    lastActivityAt: clock(date, entry.minute),
     plannedLengthM: null,
     markers: [],
     points: [],
@@ -194,22 +222,23 @@ export function demoJobDetail(id, now = new Date()) {
 
   if (kind.category === "Excavation") {
     // Job-card entries every few metres along the route, a few minutes apart
-    const count = 8 + Math.floor(rand() * 23);
+    // (closer together while today's times are squeezed into 00:00–now)
+    const points = 8 + Math.floor(rand() * 23);
     const [low, high] = kind.workType === "HDD" ? [1.5, 3] : kind.workType === "Open Trench" ? [1, 1.65] : [0, 0];
     let here = start;
     let heading = bearing;
     let minute = entry.minute;
     let distance = 0;
-    for (let i = 0; i < count; i += 1) {
+    for (let i = 0; i < points; i += 1) {
       const lengthM = round(kind.workType === "Clamping" ? between(rand, 3, 6) : between(rand, 5, 12), 1);
       heading += between(rand, -0.15, 0.15);
       here = step(here, lengthM, heading);
-      minute += between(rand, 1, 4);
+      minute += between(rand, 1, 4) * scale;
       distance += lengthM;
       if (minute > nowMinute) break;
       detail.points.push({
         no: i + 1,
-        time: clock(date, minute, rand() * 60),
+        time: clock(date, minute),
         ...at(null, here),
         lengthM,
         distanceM: round(distance),

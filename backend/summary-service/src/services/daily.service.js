@@ -32,10 +32,7 @@ export async function getDailyJobs(circle, now = new Date()) {
   const { date, start, end } = istDay(now);
 
   // DEMO DATA: Kerala always gets demo entries in place of the real data (see dailyDemo.js)
-  if (circleName.toLowerCase() === "kerala") {
-    const nowMinute = Math.floor((now.getTime() - start.getTime()) / 60000);
-    return demoDailyResults(circleName, date, nowMinute);
-  }
+  if (circleName.toLowerCase() === "kerala") return demoDailyResults(circleName, date, now);
 
   const createdToday = { createdAt: { $gte: start, $lt: end } };
   const fields = { createdBy: 1, createdAt: 1 };
