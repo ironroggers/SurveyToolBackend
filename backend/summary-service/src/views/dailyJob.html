@@ -68,8 +68,10 @@ const metres = (v) => (v === null || v === undefined ? "—" : `${Number(v).toLo
 
 let map, layer;
 function setupMap() {
+  // Esri has no imagery past zoom 17–18 in many rural areas (it sends a "Map data not yet
+  // available" tile instead), so closer zooms stretch the zoom-17 tiles
   const satellite = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
-    maxZoom: 21, maxNativeZoom: 19, attribution: "Imagery &copy; Esri",
+    maxZoom: 21, maxNativeZoom: 17, attribution: "Imagery &copy; Esri",
   });
   const streets = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 21, maxNativeZoom: 19, attribution: "&copy; OpenStreetMap contributors",
