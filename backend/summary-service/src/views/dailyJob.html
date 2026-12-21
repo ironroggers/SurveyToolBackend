@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job details</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<style>
+  :root { --bg: #f6f7f9; --card: #fff; --ink: #1c2230; --muted: #667085; --line: #e4e7ec;
+          --accent: #2563eb; --warn: #b45309; --bad: #b42318; --good: #067647; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 16px 24px; background: var(--card); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 20px; margin: 0; }
+  header .spacer { flex: 1; }
+  header .meta { color: var(--muted); }
+  button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  main { max-width: 1200px; margin: 0 auto; padding: 20px 24px 40px; display: grid; gap: 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .card h2 { font-size: 15px; margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .info { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin: 0 -1px -1px 0; }
+  .info > div { padding: 10px 16px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); }
+  .info .k { color: var(--muted); font-size: 12px; }
+  .info .v { font-weight: 600; }
+  #map { height: 480px; }
+  .empty { padding: 32px 16px; text-align: center; color: var(--muted); }
+  .st { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 4px; border: 1px solid currentColor; }
+  .st.APPROVED { color: var(--good); } .st.REJECTED { color: var(--bad); }
+  .st.PENDING_APPROVAL { color: var(--warn); } .st.IN_PROGRESS, .st.NOT_STARTED { color: var(--muted); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; background: var(--bg); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .pt { background: #fff; border: 2px solid var(--accent); border-radius: 50%; color: var(--accent); font: 600 10px/18px system-ui, sans-serif; text-align: center; width: 22px !important; height: 22px !important; }
+  .pt.first { background: #16a34a; border-color: #16a34a; color: #fff; }
+  .pt.last { background: var(--accent); color: #fff; }
+  .pin { background: #f59e0b; border: 2px solid #fff; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); width: 18px !important; height: 18px !important; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+  #chart svg { display: block; width: 100%; height: 260px; }
+  #chart .axis { stroke: var(--line); }
+  #chart text { fill: var(--muted); font-size: 11px; }
+  .error { padding: 40px 24px; text-align: center; color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Job details</h1>
+  <span id="status"></span>
+  <span class="spacer"></span>
+  <span class="meta" id="loaded"></span>
+  <button id="refresh">Refresh</button>
+</header>
+<main id="main">
+  <section class="card"><div class="info" id="info"></div></section>
+  <section class="card"><h2>Data points on map</h2><div id="map"></div><div class="empty" id="nomap" hidden>No location recorded for this job yet.</div></section>
+  <section class="card" id="chart-card"><h2>Depth along the route</h2><div id="chart"></div></section>
+  <section class="card" id="points-card"><h2>Data points</h2><div class="scroll" id="points"></div></section>
+</main>
+<script>
+const DATA_URL = location.pathname.replace(/\/$/, "") + "/data";
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const dash = (v) => (v === null || v === undefined || v === "" ? "—" : esc(v));
+const metres = (v) => (v === null || v === undefined ? "—" : `${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })} m`);
+
+let map, layer;
+function setupMap() {
+  const satellite = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+    maxZoom: 21, maxNativeZoom: 19, attribution: "Imagery &copy; Esri",
+  });
+  const streets = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 21, maxNativeZoom: 19, attribution: "&copy; OpenStreetMap contributors",
+  });
+  map = L.map("map", { layers: [satellite], maxZoom: 21 });
+  L.control.layers({ Satellite: satellite, Streets: streets }).addTo(map);
+  L.control.scale({ imperial: false }).addTo(map);
+  layer = L.layerGroup().addTo(map);
+}
+
+function drawMap(job) {
+  layer.clearLayers();
+  const pts = job.points.filter((p) => p.latitude !== null && p.longitude !== null);
+  const bounds = [];
+  if (pts.length > 1) L.polyline(pts.map((p) => [p.latitude, p.longitude]), { color: "#60a5fa", weight: 4, opacity: 0.9 }).addTo(layer);
+  pts.forEach((p, i) => {
+    const cls = i === 0 ? "pt first" : i === pts.length - 1 ? "pt last" : "pt";
+    L.marker([p.latitude, p.longitude], { icon: L.divIcon({ className: cls, html: String(p.no), iconSize: [22, 22] }) })
+      .bindPopup(`<b>Point ${esc(p.no)}</b><br>${dash(p.time)}<br>Depth ${metres(p.depthM)} · Length ${metres(p.lengthM)}<br>Distance ${metres(p.distanceM)}${p.note ? `<br>${esc(p.note)}` : ""}`)
+      .addTo(layer);
+    bounds.push([p.latitude, p.longitude]);
+  });
+  // A run with no points of its own (duct, blowing): a dashed line between its two ends
+  if (!pts.length && job.markers.length === 2) {
+    L.polyline(job.markers.map((m) => [m.latitude, m.longitude]), { color: "#f59e0b", weight: 3, dashArray: "8 6" }).addTo(layer);
+  }
+  // Few markers: keep their names on show
+  const permanent = !pts.length && job.markers.length <= 4;
+  job.markers.forEach((m) => {
+    L.marker([m.latitude, m.longitude], { icon: L.divIcon({ className: "pin", iconSize: [18, 18], iconAnchor: [9, 18] }) })
+      .bindTooltip(esc(m.label), { direction: "top", offset: [0, -16], permanent })
+      .bindPopup(`<b>${esc(m.label)}</b><br>${m.latitude}, ${m.longitude}`)
+      .addTo(layer);
+    bounds.push([m.latitude, m.longitude]);
+  });
+  document.getElementById("map").hidden = !bounds.length;
+  document.getElementById("nomap").hidden = Boolean(bounds.length);
+  if (bounds.length) {
+    map.invalidateSize();
+    bounds.length === 1 ? map.setView(bounds[0], 19) : map.fitBounds(bounds, { padding: [40, 40], maxZoom: 21 });
+  }
+}
+
+// Depth (down) against distance along the route
+function drawChart(job) {
+  const pts = job.points.filter((p) => p.depthM !== null && p.distanceM !== null);
+  const card = document.getElementById("chart-card");
+  card.hidden = pts.length < 2;
+  if (card.hidden) return;
+  const W = 1000, H = 260, L0 = 56, R0 = 16, T0 = 16, B0 = 36;
+  const maxX = Math.max(...pts.map((p) => p.distanceM)) || 1;
+  const maxY = Math.ceil(Math.max(...pts.map((p) => p.depthM)) * 2) / 2 || 1;
+  const x = (v) => L0 + (v / maxX) * (W - L0 - R0);
+  const y = (v) => T0 + (v / maxY) * (H - T0 - B0);
+  const yTicks = Array.from({ length: Math.round(maxY / 0.5) + 1 }, (_, i) => i * 0.5).filter((v, i, a) => a.length <= 8 || i % 2 === 0);
+  const xTicks = Array.from({ length: 6 }, (_, i) => (maxX * i) / 5);
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${x(p.distanceM).toFixed(1)},${y(p.depthM).toFixed(1)}`).join(" ");
+  document.getElementById("chart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Depth along the route">
+    <rect x="${L0}" y="${T0}" width="${W - L0 - R0}" height="${H - T0 - B0}" fill="none" class="axis"/>
+    ${yTicks.map((v) => `<line x1="${L0}" x2="${W - R0}" y1="${y(v)}" y2="${y(v)}" class="axis"/><text x="${L0 - 8}" y="${y(v) + 4}" text-anchor="end">${v} m</text>`).join("")}
+    ${xTicks.map((v) => `<text x="${x(v)}" y="${H - B0 + 18}" text-anchor="middle">${Math.round(v)} m</text>`).join("")}
+    <text x="${(W + L0) / 2}" y="${H - 4}" text-anchor="middle">Distance along the route</text>
+    <path d="${line}" fill="none" stroke="#2563eb" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+    ${pts.map((p) => `<circle cx="${x(p.distanceM)}" cy="${y(p.depthM)}" r="3.5" fill="#2563eb"><title>Point ${p.no}: ${p.depthM} m at ${p.distanceM} m</title></circle>`).join("")}
+  </svg>`;
+}
+
+function drawPoints(job) {
+  const card = document.getElementById("points-card");
+  card.hidden = !job.points.length;
+  document.getElementById("points").innerHTML = `<table><thead><tr><th class="num">No</th><th>Time</th><th class="num">Latitude</th><th class="num">Longitude</th><th class="num">Length (m)</th><th class="num">Distance (m)</th><th class="num">Depth (m)</th><th>Note</th></tr></thead><tbody>
+    ${job.points.map((p) => `<tr><td class="num">${esc(p.no)}</td><td>${dash(p.time)}</td><td class="num">${dash(p.latitude)}</td><td class="num">${dash(p.longitude)}</td>
+      <td class="num">${dash(p.lengthM)}</td><td class="num">${dash(p.distanceM)}</td><td class="num">${dash(p.depthM)}</td><td>${dash(p.note)}</td></tr>`).join("")}
+  </tbody></table>`;
+}
+
+function drawInfo(job) {
+  const t = job.totals || {};
+  const rows = [
+    ["Work", [job.category, job.workType].filter(Boolean).join(" · ")],
+    ["State", job.state], ["District", job.district], ["Block", job.block], ["Section", job.section],
+    ["Created by", job.userName], ["Created", job.createdAt], ["Last activity", job.lastActivityAt],
+    ["Data points", t.points || null], ["Length", t.lengthM !== null && t.lengthM !== undefined ? `${metres(t.lengthM)}${job.plannedLengthM ? ` of ${metres(job.plannedLengthM)} planned` : ""}` : null],
+    ["Average depth", t.avgDepthM !== null ? metres(t.avgDepthM) : null],
+    ["Depth range", t.minDepthM !== null ? `${metres(t.minDepthM)} – ${metres(t.maxDepthM)}` : null],
+  ].filter(([, v]) => v !== null && v !== undefined && v !== "");
+  document.getElementById("info").innerHTML = rows.map(([k, v]) => `<div><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("");
+}
+
+async function load() {
+  const button = document.getElementById("refresh");
+  button.disabled = true;
+  try {
+    const res = await fetch(DATA_URL, { cache: "no-store" });
+    const body = await res.json();
+    if (body.status !== "OK") throw new Error(body.error_message || `HTTP ${res.status}`);
+    const job = body.result;
+    document.title = `${job.name || "Job"} · ${job.block || ""}`;
+    document.getElementById("title").textContent = `Job: ${job.name || job.id}`;
+    document.getElementById("status").innerHTML = job.status ? `<span class="st ${esc(job.status)}">${esc(job.status.replace(/_/g, " "))}</span>` : "";
+    drawInfo(job);
+    drawMap(job);
+    drawChart(job);
+    drawPoints(job);
+    document.getElementById("loaded").textContent = `Loaded ${new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST`;
+  } catch (err) {
+    document.getElementById("main").innerHTML = `<div class="error">Could not load this job: ${esc(err.message)}</div>`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+setupMap();
+document.getElementById("refresh").addEventListener("click", load);
+load();
+</script>
+</body>
+</html>

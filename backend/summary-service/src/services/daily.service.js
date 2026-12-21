@@ -1,14 +1,14 @@
 import mongoose from "mongoose";
 import { demoDailyResults } from "./dailyDemo.js";
+import { IST_OFFSET_MS, istTime, jobUrl } from "./dailyShared.js";
 
 // Today's field work in one circle (state), for BSNL's daily update.
 // Read-only: it reads the execution service's collections in the same database.
 // Same shape and fields as the UGMagnetics getJobs response:
 // circle → districts → blocks → user_urls, each entry with id, url, userId, userName,
-// machinedId, state, district, block, lastDepthCapturedAt. We have no job link or machine,
-// so url and machinedId are null; lastDepthCapturedAt holds the time the work was created.
-
-const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+// machinedId, state, district, block, lastDepthCapturedAt. url opens the job's page
+// (map, points, depth; see dailyJob.service.js). We record no machine, so machinedId is
+// null; lastDepthCapturedAt holds the time the work was created.
 
 // Excavation subsections (the execution wizard's ducting work types)
 const WORK_TYPES = ["HDD", "OT", "CLAMP"];
@@ -20,14 +20,6 @@ export function istDay(now = new Date()) {
   const start = new Date(Date.parse(`${date}T00:00:00Z`) - IST_OFFSET_MS);
   const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
   return { date, start, end };
-}
-
-// "2026-12-21 14:05:09" in IST, like UGMagnetics' lastDepthCapturedAt
-function istTime(value) {
-  if (!value) return null;
-  const time = new Date(value).getTime();
-  if (Number.isNaN(time)) return null;
-  return new Date(time + IST_OFFSET_MS).toISOString().slice(0, 19).replace("T", " ");
 }
 
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -97,7 +89,7 @@ export async function getDailyJobs(circle, now = new Date()) {
     const user_urls = work
       .map((w) => ({
         id: String(w._id),
-        url: null,
+        url: jobUrl(String(w._id)),
         userId: w.createdBy?.id ? String(w.createdBy.id) : null,
         userName: w.createdBy?.name || null,
         machinedId: null,
