@@ -212,19 +212,31 @@ const probe = async (file) => {
   return { W, H, durationSec: duration ? Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3]) : null };
 };
 
+// Videos are scaled so the short side is VIDEO_SHORT_SIDE before stamping. Phones record
+// anything from 176x144 to 4K; on a small frame the stamp's minimum text size made the band
+// cover the picture. At this size the band takes the same share of the frame as on a photo,
+// and big recordings come out at a sensible file size. Even sizes, as H.264 needs.
+const VIDEO_SHORT_SIDE = 720;
+export const videoFrame = (W, H) => {
+  const s = VIDEO_SHORT_SIDE / Math.min(W, H);
+  const even = (n) => Math.max(2, Math.round(n / 2) * 2);
+  return { W: even(W * s), H: even(H * s) };
+};
+
 /**
  * Stamps `input` (a local file) and returns the stamped output path inside `dir`.
  * Photos come out as JPEG, videos as H.264/AAC MP4.
  */
 export const stampFile = async ({ input, fileType, meta, dir }) => {
   if (fileType === "VIDEO") {
-    const { W, H } = await probe(input);
+    const probed = await probe(input);
+    const { W, H } = videoFrame(probed.W, probed.H);
     const overlay = path.join(dir, "stamp.png");
     await writeFile(overlay, await stampOverlay(W, H, meta));
     const output = path.join(dir, "stamped.mp4");
     const position = hasPosition(meta) ? ["-metadata", `com.apple.quicktime.location.ISO6709=${iso6709(meta)}`] : [];
     await runFfmpeg(
-      ["-hide_banner", "-y", "-i", input, "-i", overlay, "-filter_complex", "[0:v][1:v]overlay=0:0[v]", "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", ...position, "-movflags", "+faststart+use_metadata_tags", output],
+      ["-hide_banner", "-y", "-i", input, "-i", overlay, "-filter_complex", `[0:v]scale=${W}:${H},setsar=1[s];[s][1:v]overlay=0:0[v]`, "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", ...position, "-movflags", "+faststart+use_metadata_tags", output],
       10 * 60 * 1000
     );
     return { output, contentType: "video/mp4" };
