@@ -6,7 +6,7 @@ import { getDailyJob } from "../services/dailyJob.service.js";
 const JOB_PAGE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "views", "dailyJob.html");
 
 // GET /api/v1/summary/daily?circle=Rajasthan
-// Today's work (IST) in one circle, in the UGMagnetics getJobs envelope
+// The last 24 hours of work in one circle, in the UGMagnetics getJobs envelope
 export async function getDailyJobsController(req, res) {
   const circle = typeof req.query.circle === "string" ? req.query.circle.trim() : "";
   if (!circle) {
@@ -16,7 +16,7 @@ export async function getDailyJobsController(req, res) {
     const results = await getDailyJobs(circle);
     res.json({ status: "OK", error_message: "", results });
   } catch (err) {
-    res.status(500).json({ status: "ERROR", error_message: "Could not read today's work", results: null });
+    res.status(500).json({ status: "ERROR", error_message: "Could not read the last 24 hours of work", results: null });
   }
 }
 

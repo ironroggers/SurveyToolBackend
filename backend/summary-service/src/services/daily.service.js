@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { IST_OFFSET_MS, istTime, jobUrl } from "./dailyShared.js";
 
-// Today's field work in one circle (state), for BSNL's daily update.
+// The last 24 hours of field work in one circle (state), for BSNL's daily update.
 // Read-only: it reads the execution service's collections in the same database.
 // Same shape and fields as the UGMagnetics getJobs response:
 // circle → districts → blocks → user_urls, each entry with id, url, userId, userName,
@@ -12,25 +12,26 @@ import { IST_OFFSET_MS, istTime, jobUrl } from "./dailyShared.js";
 // Excavation subsections (the execution wizard's ducting work types)
 const WORK_TYPES = ["HDD", "OT", "CLAMP"];
 
-// The IST calendar day that holds `now`: its date and its UTC start and end
-export function istDay(now = new Date()) {
-  const ist = new Date(now.getTime() + IST_OFFSET_MS);
-  const date = ist.toISOString().slice(0, 10);
-  const start = new Date(Date.parse(`${date}T00:00:00Z`) - IST_OFFSET_MS);
-  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+const WINDOW_MS = 24 * 60 * 60 * 1000;
+
+// The 24 hours up to `now`: the IST date of `now`, and the window's UTC start and end
+export function last24Hours(now = new Date()) {
+  const date = new Date(now.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+  const end = new Date(now.getTime());
+  const start = new Date(end.getTime() - WINDOW_MS);
   return { date, start, end };
 }
 
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Excavation subsections and stage records created on the IST day that holds `now`,
+// Excavation subsections and stage records created in the 24 hours up to `now`,
 // in the block profiles whose state is `circle` (case ignored)
 export async function getDailyJobs(circle, now = new Date()) {
   const db = mongoose.connection.db;
   const circleName = circle.trim();
-  const { date, start, end } = istDay(now);
+  const { date, start, end } = last24Hours(now);
 
-  const createdToday = { createdAt: { $gte: start, $lt: end } };
+  const createdInWindow = { createdAt: { $gte: start, $lte: end } };
   const fields = { createdBy: 1, createdAt: 1 };
 
   const blocks = await db
@@ -39,7 +40,7 @@ export async function getDailyJobs(circle, now = new Date()) {
     .project({ district: 1, block: 1 })
     .toArray();
 
-  const results = { date, circles: [] };
+  const results = { date, from: istTime(start), to: istTime(end), circles: [] };
   if (!blocks.length) return results;
 
   const blockIds = blocks.map((b) => b._id);
@@ -53,12 +54,12 @@ export async function getDailyJobs(circle, now = new Date()) {
   const [subsections, records] = await Promise.all([
     db
       .collection("SubSection")
-      .find({ section: { $in: sections.map((s) => s._id) }, typeOfWork: { $in: WORK_TYPES }, ...createdToday })
+      .find({ section: { $in: sections.map((s) => s._id) }, typeOfWork: { $in: WORK_TYPES }, ...createdInWindow })
       .project({ section: 1, ...fields })
       .toArray(),
     db
       .collection("StageRecord")
-      .find({ blockProfile: { $in: blockIds }, ...createdToday })
+      .find({ blockProfile: { $in: blockIds }, ...createdInWindow })
       .project({ blockProfile: 1, ...fields })
       .toArray(),
   ]);
@@ -71,7 +72,7 @@ export async function getDailyJobs(circle, now = new Date()) {
   for (const sub of subsections) add(blockOfSection.get(String(sub.section)), sub);
   for (const record of records) add(String(record.blockProfile), record);
 
-  // district → block, only blocks with work today; newest first, as UGMagnetics lists them.
+  // district → block, only blocks with work in the window; newest first, as UGMagnetics lists them.
   // The state is spelt differently across block profiles (KERALA, Kerala), so the circle
   // and each entry's state keep the caller's spelling.
   const districts = new Map();

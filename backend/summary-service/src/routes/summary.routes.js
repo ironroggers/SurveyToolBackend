@@ -16,7 +16,7 @@ import { getDailyJobsController, getDailyJobData, getDailyJobPage } from "../con
 
 export const summaryRouter = Router();
 
-// Today's field work in one circle, for BSNL's daily update (live, from the app's data)
+// The last 24 hours of field work in one circle, for BSNL's daily update (live, from the app's data)
 summaryRouter.get("/daily", getDailyJobsController);
 // The page each daily entry's url opens, and its data
 summaryRouter.get("/daily/job/:id", getDailyJobPage);
